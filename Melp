@@ -137,8 +137,8 @@ local Prism = (function()
         -- quantise to 1/32 so the derived pixel grid stays stable while a window
         -- is being resized; a continuously changing scale makes 1 px hairlines
         -- shimmer as they land on half pixels.
-        -- MELP: whole-GUI scale ×0.95 (window, fonts, spacing shrink together)
-        s = math.floor(s * 0.95 * 32 + 0.5) / 32
+        -- MELP: whole-GUI scale ×1.1 (window, fonts, spacing grow together)
+        s = math.floor(s * 1.1 * 32 + 0.5) / 32
         return s
     end
 
@@ -1374,6 +1374,25 @@ local Prism = (function()
             Size = size2(23 * s, 21 * s),
             ZIndex = (parent.ZIndex or 1) + 2,
         }, parent)
+
+        -- MELP: custom logo (user art, pure black, transparent bg)
+        local okUserLogo = pcall(function()
+            local uri = "data:image/png;base64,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"
+            local img = mk("ImageLabel", {
+                Name = "MELPLogo",
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, 0, 1, 0),
+                Position = UDim2.new(0, 0, 0, 0),
+                ScaleType = Enum.ScaleType.Fit,
+                ZIndex = (parent.ZIndex or 1) + 3,
+            }, holder)
+            img.ImageContent = ImageContent.fromUri(uri)
+        end)
+        if okUserLogo then
+            metaOf(holder).layers = {}
+            return holder
+        end
 
         -- every layer keeps its name so a live accent change can walk them without
         -- depending on GetChildren() order
