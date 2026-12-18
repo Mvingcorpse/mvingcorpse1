@@ -137,8 +137,8 @@ local Prism = (function()
         -- quantise to 1/32 so the derived pixel grid stays stable while a window
         -- is being resized; a continuously changing scale makes 1 px hairlines
         -- shimmer as they land on half pixels.
-        -- MELP: whole-GUI scale ×0.8 (window, fonts, spacing shrink together)
-        s = math.floor(s * 0.8 * 32 + 0.5) / 32
+        -- MELP: whole-GUI scale ×0.95 (window, fonts, spacing shrink together)
+        s = math.floor(s * 0.95 * 32 + 0.5) / 32
         return s
     end
 
