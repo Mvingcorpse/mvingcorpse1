@@ -3145,7 +3145,7 @@ local Prism = (function()
     -- ui::InputField. Same 25 px box as a combo, with a TextBox laid over it and
     -- the hint at 30% white.
 
-    function Widgets.Input(parent, x, y, width, hint, value, onChange)
+    function Widgets.Input(parent, x, y, width, hint, value, onChange, readOnly)
         local holder = mk("Frame", {
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
@@ -3180,6 +3180,11 @@ local Prism = (function()
             ZIndex = 5,
         }, holder)
         applyFont(box, FACE_TEXT, FONT_ENUM, fontPx(L.fontText))
+
+        if readOnly then
+            box.TextEditable = false
+            box.Active = false
+        end
 
         box.Focused:Connect(function()
             box.TextTransparency = 0
@@ -3833,7 +3838,7 @@ local Prism = (function()
             function sec:Input(c)
                 c = c or {}
                 local y, descH = place(c, L.comboH)
-                local w = Widgets.Input(content, 0, y, sec.innerW, c.Placeholder, c.Value, c.Callback)
+                local w = Widgets.Input(content, 0, y, sec.innerW, c.Placeholder, c.Value, c.Callback, c.ReadOnly)
                 descLabel(c, y, L.comboH, descH)
                 return { set = function(v) w.set(v) end, get = function() return w.get() end }
             end
@@ -5435,8 +5440,8 @@ local function buildUI()
  H("summonT",s1:Toggle({Title="Auto summon",Desc="Pulls at the selected count until you stop it or gems run out.",Value=mode~="off",
   Callback=function(on) if on~=(mode~="off")then MELP.wires.StartStop()end end}))
  local s1b=t1:Section({Title="Status"})
- H("Status",s1b:Input({Placeholder="status…",Value=MELP.status.Status or"",Callback=function()end}))
- H("Cost",s1b:Input({Placeholder="cost…",Value=MELP.status.Cost or"",Callback=function()end}))
+ H("Status",s1b:Input({Placeholder="status…",Value=MELP.status.Status or"",ReadOnly=true,Callback=function()end}))
+ H("Cost",s1b:Input({Placeholder="cost…",Value=MELP.status.Cost or"",ReadOnly=true,Callback=function()end}))
  s1b:Paragraph({Title="Safety",Desc="Spends gems/tokens. FREE pull runs first in FAST mode. Stops on server refusal. Close from the System tab stops everything."})
 
  -- TAB 2 · CREST
@@ -5461,7 +5466,7 @@ local function buildUI()
   Callback=function(lbl) if crestActive then return end for i=2,5 do if RARITY_NAMES[i]==lbl then crestRarity=i end end closeList()refreshCrest()end}))
  H("crestT",s2:Toggle({Title="Auto roll",Desc="1 crest token per roll — native loop, stops at target rarity.",Value=crestActive,
   Callback=function(on) if on~=crestActive then MELP.wires.CrestStart()end end}))
- H("CrestStatus",s2:Input({Placeholder="crest status…",Value=MELP.status.CrestStatus or"",Callback=function()end}))
+ H("CrestStatus",s2:Input({Placeholder="crest status…",Value=MELP.status.CrestStatus or"",ReadOnly=true,Callback=function()end}))
 
  -- TAB 3 · REWARDS
  local t3=win:Tab({Title="Rewards"})
@@ -5469,11 +5474,11 @@ local function buildUI()
  H("claimAutoT",s3:Toggle({Title="Auto claim",Desc="Daily, group, bonus, offline, missions, milestones + WorldBoss/Guild bags every 5 min.",Value=claimOn,
   Callback=function(on) if on~=claimOn then MELP.wires.ClaimAuto()end end}))
  s3:Button({Title="Claim now",Callback=function() MELP.wires.ClaimNow()end})
- H("ClaimStatus",s3:Input({Placeholder="claim status…",Value=MELP.status.ClaimStatus or"",Callback=function()end}))
+ H("ClaimStatus",s3:Input({Placeholder="claim status…",Value=MELP.status.ClaimStatus or"",ReadOnly=true,Callback=function()end}))
  local s3b=t3:Section({Title="Pets & gift"})
  H("petsT",s3b:Toggle({Title="Auto pets",Desc="Hatches eggs x10 while bag space lasts; sells spares, keeps your best.",Value=petsOn,
   Callback=function(on) if on~=petsOn then MELP.wires.PetsAuto()end end}))
- H("PetsStatus",s3b:Input({Placeholder="pets status…",Value=MELP.status.PetsStatus or"",Callback=function()end}))
+ H("PetsStatus",s3b:Input({Placeholder="pets status…",Value=MELP.status.PetsStatus or"",ReadOnly=true,Callback=function()end}))
  H("GiftCode",s3b:Input({Placeholder="gift code…",Value=getInput("GiftCode"),Callback=function(t) setInput("GiftCode",t)end}))
  s3b:Button({Title="Redeem code",Callback=function() MELP.wires.GiftRedeem()end})
 
@@ -5496,7 +5501,7 @@ local function buildUI()
   H("life_"..k,s4c:Toggle({Title=label3,Value=lifeOn[k],
    Callback=function() MELP.wires["More_"..k]()end}))
  end
- H("MoreStatus",s4c:Input({Placeholder="status…",Value=MELP.status.MoreStatus or"",Callback=function()end}))
+ H("MoreStatus",s4c:Input({Placeholder="status…",Value=MELP.status.MoreStatus or"",ReadOnly=true,Callback=function()end}))
 
  -- TAB 5 · AUCTION
  local t5=win:Tab({Title="Auction"})
@@ -5513,7 +5518,7 @@ local function buildUI()
  local s5b=t5:Section({Title="Actions"})
  s5b:Button({Title="Scan now",Callback=function() MELP.wires.AucScan()end})
  s5b:Button({Title="Claim all now",Callback=function() MELP.wires.AucClaim()end})
- H("AucStatus",s5b:Input({Placeholder="auction status…",Value=MELP.status.AucStatus or"",Callback=function()end}))
+ H("AucStatus",s5b:Input({Placeholder="auction status…",Value=MELP.status.AucStatus or"",ReadOnly=true,Callback=function()end}))
 
  -- TAB 6 · SYSTEM
  local t6=win:Tab({Title="System"})
