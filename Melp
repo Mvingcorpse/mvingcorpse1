@@ -4398,6 +4398,8 @@ local aucBid=false
 local aucStepIdx=1
 local aucSpent=0
 local aucNextAt=0
+local gemsSpentPulls=0
+local lastAutoN=nil
 local aucLastBid={}
 local aucStats={scan=0,buys=0,bids=0,claims=0,last=""}
 local function say(text)if alive and not MELP.closed then setStatus("Status",text)end end
@@ -5071,6 +5073,54 @@ local function newsOf(results)
  if #names>0 then return " · NEW: "..table.concat(names,",")end
  return ""
 end
+-- ===== BLACK SCREEN (low FPS) =====
+local blackOn=false
+local blackGui=nil
+MELP.blackOn=false
+local function blackSet(on)
+ blackOn=on and true or false
+ MELP.blackOn=blackOn
+ if blackOn then
+  if not blackGui then
+   local g=Instance.new("ScreenGui")
+   g.Name="MELPBlack"
+   g.ResetOnSpawn=false
+   g.IgnoreGuiInset=true
+   g.DisplayOrder=9 -- under Prism (10): panel stays visible over the black cover
+   local f=Instance.new("Frame")
+   f.Name="Cover"
+   f.BackgroundColor3=Color3.fromRGB(0,0,0)
+   f.BorderSizePixel=0
+   f.Size=UDim2.fromScale(1,1)
+   f.Parent=g
+   blackGui=g
+  end
+  blackGui.Parent=parent
+  local ok3d=pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(false)end)
+  if type(setfpscap)=="function"then pcall(setfpscap,10)end
+  setStatus("BlackStatus","ON — screen covered · 10 FPS"..(ok3d and" · 3D off"or""))
+ else
+  if blackGui then blackGui:Destroy()blackGui=nil end
+  pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(true)end)
+  if type(setfpscap)=="function"then pcall(setfpscap,60)end
+  setStatus("BlackStatus","OFF — rendering normal")
+ end
+end
+
+-- ===== GEM STATS =====
+local gemNextAt=0
+local function updateGemStats()
+ local data=playerData()
+ local wallet=data and tonumber(data.gems)
+ local summon=tonumber(gemsSpentPulls)or 0
+ local auction=tonumber(aucSpent)or 0
+ local parts={}
+ if wallet then parts[#parts+1]="wallet "..fmtGems(wallet)end
+ parts[#parts+1]="spent this session "..fmtGems(summon+auction).." (summon "..fmtGems(summon).." · auction "..fmtGems(auction)..")"
+ parts[#parts+1]="pulls "..tostring(pullsTotal)
+ setStatus("GemStats","GEMS: "..table.concat(parts," · "))
+end
+
 refresh=function()
  if MELP.closed then return end
  local off=(mode=="off")
@@ -5098,8 +5148,10 @@ refresh=function()
  if h.aucBuyT then pcall(h.aucBuyT.set,aucBuy) end
  if h.aucBidT then pcall(h.aucBidT.set,aucBid) end
  if h.stepDD then pcall(h.stepDD.set,"+"..({10,20,30})[aucStepIdx].."%") end
+ if h.blackT then pcall(h.blackT.set,blackOn) end
  aucSay()
  refreshCrest()
+ updateGemStats()
 end
 refreshCrest=function()
  if MELP.closed then return end
@@ -5156,6 +5208,7 @@ local function afterFire(res,sentAt,count,tag)
  if res.ok then
   local total=type(res.results)=="table"and #res.results or count
   pullsTotal=pullsTotal+total
+  if tag=="FAST"then gemsSpentPulls=gemsSpentPulls+pullCost(count)end
   margin=math.clamp(margin-0.005,0.08,0.4)
   nextAt=sentAt+gapOf(count)+margin
   say(tag.." — pulled "..pullsTotal.." · last "..total..newsOf(res.results))
@@ -5245,6 +5298,7 @@ local function tick()
 	if petsOn then petsTick()end
 	if moreAny()then moreTick()end
 	if (aucBuy or aucBid)and os.clock()>=aucNextAt then aucNextAt=os.clock()+5;auctionPass(false)end
+	if os.clock()>=gemNextAt then gemNextAt=os.clock()+5;updateGemStats()end
  if mode=="fast"then
   fastTick()
  elseif mode~="off"then
@@ -5261,6 +5315,16 @@ local function tick()
    local ok,st=pcall(ui.AutoSummon)
    st=(ok and type(st)=="table")and st or nil
    if st and st.on then
+    if type(st.n)=="number"then
+      local prev=lastAutoN or 0
+      if st.n<prev then prev=0 end -- counter reset = new auto session
+      if st.n>prev and type(st.count)=="number"and st.count>0 then
+        local rolls=st.n-prev
+        gemsSpentPulls=gemsSpentPulls+rolls*pullCost(st.count)
+        pullsTotal=pullsTotal+rolls*st.count
+      end
+      lastAutoN=st.n
+    end
     local wasStarting=(mode=="starting")
     mode="on"
     if wasStarting then refresh()end
@@ -5400,6 +5464,7 @@ wire("Close",function()
  alive=false
  MELP.closed=true
  closeList()
+ blackSet(false)
  if storyMode>0 and StoryUIMod then pcall(StoryUIMod.SetAuto,false)end
  if crestActive and CrestsUI then pcall(function() CrestsUI.Auto()end)end
  if mode~="off"and mode~="fast"then
@@ -5409,6 +5474,8 @@ wire("Close",function()
  env.MelpAPLRunning=nil
  if MELP.win then pcall(function() MELP.win:Destroy()end)end
 end)
+
+wire("BlackScreen",function() blackSet(not blackOn)end)
 
 -- ===== PRISM WINDOW =====
 local function buildUI()
@@ -5421,6 +5488,8 @@ local function buildUI()
   PetsStatus="PETS — turn on to hatch eggs until they run out (bag full = sells spares, keeps your best).",
   CrestStatus="CREST — pick a fighter + target rarity, then START.",
   MoreStatus="—",
+  GemStats="GEMS: —",
+  BlackStatus="OFF — rendering normal",
   AucStatus="BUYOUT: OFF · BID: OFF · scan 0 · buy 0 · bid 0 · claim 0 · spent 0 / 0 · last: —",
  }
  for k,v in pairs(DEF_STATUS)do if MELP.status[k]==nil then MELP.status[k]=v end end
@@ -5531,6 +5600,11 @@ local function buildUI()
   end}))
  s6:Paragraph({Title="Menu key",Desc="LeftCtrl shows/hides this panel. Features keep running while it is hidden."})
  s6:Button({Title="STOP ALL & CLOSE",Desc="Stops every auto, clears the guard, destroys the panel.",Callback=function() MELP.wires.Close()end})
+ local s6b=t6:Section({Title="Performance & stats"})
+ H("blackT",s6b:Toggle({Title="Black screen — low FPS",Desc="Covers the screen, stops 3D rendering (if the executor allows) and caps FPS at 10. Panel stays usable.",Value=false,
+  Callback=function(on) if on~=blackOn then MELP.wires.BlackScreen()end end}))
+ H("BlackStatus",s6b:Input({Placeholder="black screen…",ReadOnly=true,Value=MELP.status.BlackStatus or"",Callback=function()end}))
+ H("GemStats",s6b:Input({Placeholder="gem stats…",ReadOnly=true,Value=MELP.status.GemStats or"",Callback=function()end}))
  s6:Paragraph({Title="About",Desc="Standalone MELP program · protocol-verified against decompiled game source · Prism UI v2.0.2."})
  pcall(function() Prism:Notify({Title="MELP loaded",Content="RightShift toggles the panel.",Duration=4})end)
 end
