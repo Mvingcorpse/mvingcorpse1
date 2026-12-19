@@ -13,7 +13,8 @@
 -- AUTO PETS: Pet remote — hatches up to x10 while eggs+room last, sells spares
 --   ("extras" keeps your best copy) when the bag fills (verified in PetsUI).
 -- FAST mode: calls ReplicatedStorage.Remotes.Roll directly at the server's own
--- minimum gap (1s, x50 = 2s) with adaptive margin + "too fast" retry — no reveal
+-- minimum gap (1s, x50 = 2s) + adaptive margin — no reveal. Post-update the native
+-- client waits sentAt+gap+0.35, so our margin floor is 0.35 (grows to 1.2 on "too fast").
 -- animation. Verified protocol from decompiled game source (AskServer):
 --   paid:  Roll:InvokeServer(count, nil, nil, FeaturedNow(), TierId())
 --   free:  Roll:InvokeServer(10, nil, "free", FeaturedNow(), nil)
@@ -4400,7 +4401,7 @@ local GameBanner=nil
 local lastErr=""
 local costs={}
 local pullsTotal=0
-local margin=0.15
+local margin=0.35
 local nextAt=0
 local DefsMod=nil
 local freeOn=false
@@ -5421,15 +5422,17 @@ local function afterFire(res,sentAt,count,tag)
   local total=type(res.results)=="table"and #res.results or count
   pullsTotal=pullsTotal+total
   if tag=="FAST"then gemsSpentPulls=gemsSpentPulls+pullCost(count)end
-  margin=math.clamp(margin-0.005,0.08,0.4)
+  margin=math.clamp(margin-0.005,0.35,1.2)
   nextAt=sentAt+gapOf(count)+margin
   say(tag.." — pulled "..pullsTotal.." · last "..total..newsOf(res.results))
  else
   local msg=type(res.msg)=="string"and res.msg or""
   local low=msg:lower()
   if low:find("too fast",1,true)then
-   margin=math.clamp(margin+0.06,0.08,0.4)
-   nextAt=sentAt+gapOf(count)+0.35
+   margin=math.clamp(margin+0.2,0.35,1.2)
+   local g=gapOf(count)
+   nextAt=sentAt+g+margin
+   say(tag.." — too fast · retry in "..string.format("%.2f",g+margin).."s")
   elseif tag=="FREE"then
    -- free refused: never stops the auto — back off, paid pulls continue
    if low:find("free",1,true)or low:find("ready",1,true)or low:find("wait",1,true)then
@@ -5577,7 +5580,7 @@ wire("StartStop",function()
   if fastMode then
    if not loadFast()then say("START FAILED — "..lastErr);return end
    pullsTotal=0
-   margin=0.15
+   margin=0.35
    nextAt=0
    freeRetryAt=0
    mode="fast"
