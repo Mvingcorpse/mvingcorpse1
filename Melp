@@ -22,6 +22,12 @@
 --   — rolls 1 token at a time until the chosen rarity drops or tokens run out
 --   (verified in decompiled CreastsUI: call("auto", {key, rarity})).
 -- Default OFF. START spends gems/tokens; closing this panel stops everything.
+-- ===== RECONNECT CONFIG =====
+-- ใส่ raw URL ของสคริปต์นี้ (GitHub raw) เพื่อให้โหลดกลับเองอัตโนมัติหลัง reconnect/teleport
+-- เช่น https://raw.githubusercontent.com/<user>/<repo>/main/melp_anime_pixel_legends.lua
+-- เว้นว่างไว้ = ใช้ autoexec folder ของ executor อย่างเดียว
+local RELOAD_URL = ""
+
 -- ===== PRISM UI v2.0.2 — embedded library (dist/PrismUI.lua) =====
 local Prism=(function()
 --[[
@@ -4424,6 +4430,32 @@ local lastErrRemote=""
 local storyMode=0
 local warOn={dungeon=false,raid=false,rush=false,elem=false,arena=false,wb=false,secret=false}
 local lifeOn={ramen=false,settings=false,mail=false,scrolls=false,revive=false}
+local reconnectOn=false
+local rejoining=false
+local lastErrSeen=nil
+local lastJobId=tostring(game.JobId or "")
+local antiAfkOn=false
+local antiAfkConn=nil
+local STATE_FILE="MELP_APL_state.txt"
+local function saveState()
+ if type(writefile)~="function"then return end
+ local b={}
+ local function add(k,v)
+  local t=type(v)
+  if t=="boolean"or t=="number"then b[#b+1]=k.."="..tostring(v)
+  elseif t=="string"then b[#b+1]=k.."="..string.format("%q",v)end
+ end
+ add("freeOn",freeOn)add("claimOn",claimOn)add("petsOn",petsOn)
+ add("fastMode",fastMode)add("selected",selected)add("storyMode",storyMode)
+ add("aucBuy",aucBuy)add("aucBid",aucBid)add("aucStepIdx",aucStepIdx)
+ add("crestSel",crestSel or"")add("crestRarity",crestRarity)
+ add("reconnectOn",reconnectOn)
+ add("antiAfkOn",antiAfkOn)
+ add("maxBuy",getInput("AucMaxBuy"))add("maxBid",getInput("AucMaxBid"))add("budget",getInput("AucBudget"))
+ for k,v in pairs(warOn)do add("war_"..k,v)end
+ for k,v in pairs(lifeOn)do add("life_"..k,v)end
+ pcall(writefile,STATE_FILE,"return {"..table.concat(b,",").."}")
+end
 local warNext={}
 local StoryUIMod=nil
 local elemIdx=0
@@ -5140,6 +5172,7 @@ local function blackSet(on)
   if type(setfpscap)=="function"then pcall(setfpscap,60)end
   setStatus("BlackStatus","OFF — rendering normal")
  end
+ saveState()
 end
 
 -- ===== GEM STATS =====
@@ -5154,6 +5187,89 @@ local function updateGemStats()
  parts[#parts+1]="spent this session "..fmtGems(summon+auction).." (summon "..fmtGems(summon).." · auction "..fmtGems(auction)..")"
  parts[#parts+1]="pulls "..tostring(pullsTotal)
  setStatus("GemStats","GEMS: "..table.concat(parts," · "))
+end
+
+-- ===== ANTI AFK (VirtualUser wakes the game when Roblox flags idle) =====
+local function applyAntiAfk()
+ if antiAfkOn and not antiAfkConn then
+  local ok,c=pcall(function()
+   local vu=game:GetService("VirtualUser")
+   return player.Idled:Connect(function()
+    pcall(function()
+     vu:CaptureController()
+     vu:ClickButton2(Vector2.new(0,0))
+    end)
+   end)
+  end)
+  antiAfkConn=(ok and c)or nil
+ elseif not antiAfkOn and antiAfkConn then
+  pcall(function() antiAfkConn:Disconnect()end)
+  antiAfkConn=nil
+ end
+end
+
+-- ===== RESTORE STATE (autos come back after rejoin) =====
+local function restoreState()
+ if type(readfile)~="function"then return end
+ local ok,txt=pcall(readfile,STATE_FILE)
+ if not ok or type(txt)~="string"then return end
+ local okT,t=pcall(function() return loadstring(txt)() end)
+ if not okT or type(t)~="table"then return end
+ local function setBool(k,setter) if type(t[k])=="boolean"then setter(t[k])end end
+ setBool("freeOn",function(v)freeOn=v end)
+ setBool("claimOn",function(v)claimOn=v end)
+ setBool("petsOn",function(v)petsOn=v end)
+ setBool("fastMode",function(v)fastMode=v end)
+ setBool("aucBuy",function(v)aucBuy=v end)
+ setBool("aucBid",function(v)aucBid=v end)
+ setBool("reconnectOn",function(v)reconnectOn=v end)
+ setBool("antiAfkOn",function(v)antiAfkOn=v end)
+ if type(t.selected)=="number"and t.selected>=1 and t.selected<=3 then selected=t.selected end
+ if type(t.storyMode)=="number"then storyMode=math.clamp(math.floor(t.storyMode),0,2)end
+ if type(t.aucStepIdx)=="number"then aucStepIdx=math.clamp(math.floor(t.aucStepIdx),1,3)end
+ if type(t.crestSel)=="string"and t.crestSel~=""then crestSel=t.crestSel end
+ if type(t.crestRarity)=="number"then crestRarity=math.clamp(math.floor(t.crestRarity),2,5)end
+ if type(t.maxBuy)=="string"then setInput("AucMaxBuy",t.maxBuy)end
+ if type(t.maxBid)=="string"then setInput("AucMaxBid",t.maxBid)end
+ if type(t.budget)=="string"then setInput("AucBudget",t.budget)end
+ for k in pairs(warOn)do local v=t["war_"..k]if type(v)=="boolean"then warOn[k]=v end end
+ for k in pairs(lifeOn)do local v=t["life_"..k]if type(v)=="boolean"then lifeOn[k]=v end end
+ if t.blackOn then blackSet(true)end
+ applyAntiAfk()
+end
+
+-- ===== AUTO REJOIN =====
+local function rejoinLoop(attempt)
+ if not rejoining or not reconnectOn then return end
+ local same=(attempt%2==1)and lastJobId~=""
+ setStatus("ReconnectStatus","REJOINING — attempt "..attempt.." ("..(same and"same server"or"new server")..")")
+ local ok=pcall(function()
+  local TS=game:GetService("TeleportService")
+  if same then TS:TeleportToPlaceInstance(game.PlaceId,lastJobId,player)
+  else TS:Teleplace(game.PlaceId,player) end
+ end)
+ if not ok then setStatus("ReconnectStatus","REJOINING — attempt "..attempt.." failed, retrying…")end
+ task.wait(5)
+ if rejoining and reconnectOn then task.spawn(rejoinLoop,attempt+1)end
+end
+local function startRejoin(reason)
+ if rejoining then return end
+ rejoining=true
+ setStatus("ReconnectStatus","REJOINING — "..reason)
+ task.spawn(rejoinLoop,1)
+end
+local function checkDisconnect()
+ if not alive then return end
+ local ok,msg=pcall(function() return game:GetService("GuiService"):GetErrorMessage()end)
+ if ok and type(msg)=="string"then
+  if msg~=lastErrSeen then
+   local fresh=(lastErrSeen~=nil)
+   lastErrSeen=msg
+   local low=msg:lower()
+   local bad=low:find("disconnect",1,true)or low:find("kicked",1,true)or low:find("lost connection",1,true)or low:find("error code",1,true)or low:find("shut down",1,true)
+   if fresh and bad and reconnectOn and not rejoining then startRejoin(msg)end
+  end
+ end
 end
 
 refresh=function()
@@ -5184,9 +5300,14 @@ refresh=function()
  if h.aucBidT then pcall(h.aucBidT.set,aucBid) end
  if h.stepDD then pcall(h.stepDD.set,"+"..({10,20,30})[aucStepIdx].."%") end
  if h.blackT then pcall(h.blackT.set,blackOn) end
+ if h.reconnectT then pcall(h.reconnectT.set,reconnectOn) end
+ if h.antiAfkT then pcall(h.antiAfkT.set,antiAfkOn) end
+ setStatus("AntiAfkT",antiAfkOn and"ON"or"OFF")
+ setStatus("ReconnectStatus",reconnectOn and"ON — watching for disconnect · auto rejoin"or"OFF")
  aucSay()
  refreshCrest()
  updateGemStats()
+ saveState()
 end
 refreshCrest=function()
  if MELP.closed then return end
@@ -5328,6 +5449,7 @@ local function crestPoll()
 end
 local function tick()
  if not alive then return end
+ checkDisconnect()
  crestPoll()
 	if claimOn and os.clock()>=claimNextAt then claimNextAt=os.clock()+300;claimRun()end
 	if petsOn then petsTick()end
@@ -5511,6 +5633,25 @@ wire("Close",function()
 end)
 
 wire("BlackScreen",function() blackSet(not blackOn)end)
+wire("ReconnectT",function()
+ reconnectOn=not reconnectOn
+ if not reconnectOn then rejoining=false end
+ refresh()
+end)
+wire("AntiAfkT",function()
+ antiAfkOn=not antiAfkOn
+ applyAntiAfk()
+ refresh()
+end)
+wire("OpenKitchen",function()
+ local S=reqMod("client","RamenUI")
+ if S and type(S.Open)=="function"then
+  local ok,err=pcall(S.Open)
+  moreSay(ok and"KITCHEN — opened"or("KITCHEN — failed: "..clipErr(err)))
+ else
+  moreSay("KITCHEN — RamenUI not ready")
+ end
+end)
 
 -- ===== PRISM WINDOW =====
 local function buildUI()
@@ -5525,6 +5666,7 @@ local function buildUI()
   MoreStatus="—",
   GemStats="GEMS: —",
   BlackStatus="OFF — rendering normal",
+  ReconnectStatus="OFF",
   AucStatus="BUYOUT: OFF · BID: OFF · scan 0 · buy 0 · bid 0 · claim 0 · spent 0 / 0 · last: —",
  }
  for k,v in pairs(DEF_STATUS)do if MELP.status[k]==nil then MELP.status[k]=v end end
@@ -5605,6 +5747,7 @@ local function buildUI()
   H("life_"..k,s4c:Toggle({Title=label3,Value=lifeOn[k],
    Callback=function() MELP.wires["More_"..k]()end}))
  end
+ s4c:Button({Title="Open kitchen (Ramen menu)",Desc="Opens the game's Kitchen screen — same as the in-game KITCHEN tile.",Callback=function() MELP.wires.OpenKitchen()end})
  H("MoreStatus",s4c:Input({Placeholder="status…",Value=MELP.status.MoreStatus or"",ReadOnly=true,Callback=function()end}))
 
  -- TAB 5 · AUCTION
@@ -5640,12 +5783,26 @@ local function buildUI()
   Callback=function(on) if on~=blackOn then MELP.wires.BlackScreen()end end}))
  H("BlackStatus",s6b:Input({Placeholder="black screen…",ReadOnly=true,Value=MELP.status.BlackStatus or"",Callback=function()end}))
  H("GemStats",s6b:Input({Placeholder="gem stats…",ReadOnly=true,Value=MELP.status.GemStats or"",Callback=function()end}))
+ local s6c=t6:Section({Title="Reconnect"})
+ H("reconnectT",s6c:Toggle({Title="Auto rejoin",Desc="Watches GuiService for disconnect/kick, rejoins the same server first (falls back to a new one), and reloads the script when a reload URL is set.",Value=false,
+  Callback=function(on) if on~=reconnectOn then MELP.wires.ReconnectT()end end}))
+ H("antiAfkT",s6c:Toggle({Title="Anti AFK",Desc="Wakes the game the moment Roblox flags you idle (VirtualUser on Player.Idled) so the session never gets kicked for inactivity.",Value=false,
+  Callback=function(on) if on~=antiAfkOn then MELP.wires.AntiAfkT()end end}))
+ H("ReconnectStatus",s6c:Input({Placeholder="reconnect…",ReadOnly=true,Value=MELP.status.ReconnectStatus or"",Callback=function()end}))
  s6:Paragraph({Title="About",Desc="Standalone MELP program · protocol-verified against decompiled game source · Prism UI v2.0.2."})
  pcall(function() Prism:Notify({Title="MELP loaded",Content="RightShift toggles the panel.",Duration=4})end)
 end
 
 buildUI()
 updateCost()
+restoreState()
 refresh()
 if task.drain then task.drain() end
+do
+ local url=(type(getgenv)=="function" and type(getgenv().MELP_RELOAD_URL)=="string" and getgenv().MELP_RELOAD_URL~="" and getgenv().MELP_RELOAD_URL) or RELOAD_URL
+ if type(url)=="string"and url:sub(1,4)=="http"then
+  local cmd=string.format("if game.PlaceId==%d then loadstring(game:HttpGet(%q))() end",game.PlaceId,url)
+  if type(queue_on_teleport)=="function"then pcall(queue_on_teleport,cmd)end
+ end
+end
 task.spawn(tick)
