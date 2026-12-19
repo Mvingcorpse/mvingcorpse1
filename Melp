@@ -4507,16 +4507,16 @@ local function requireClient(name)
  local client=ReplicatedStorage:WaitForChild("Client",10)
  if not client then error("Client folder missing")end
  local direct=client:FindFirstChild(name)
- if direct then local ok,r=pcall(require,direct)if ok then return r end end
+ if direct then local ok,r=pcall(function() return require(direct)end)if ok then return r end end
  local sm=client:FindFirstChild("Screens")
  if sm then
-  local okS,smod=pcall(require,sm)
+  local okS,smod=pcall(function() return require(sm)end)
   if okS and type(smod)=="table"and type(smod.Use)=="function"then
-   local okU,r=pcall(smod.Use,name)
+   local okU,r=pcall(function() return smod.Use(name)end)
    if okU and r~=nil then return r end
   end
   local sub=sm:FindFirstChild(name)
-  if sub then local ok2,r2=pcall(require,sub)if ok2 then return r2 end end
+  if sub then local ok2,r2=pcall(function() return require(sub)end)if ok2 then return r2 end end
  end
  error("Client."..name.." not found")
 end
@@ -5870,10 +5870,11 @@ local function buildUI()
  H("antiAfkT",s6c:Toggle({Title="Anti AFK",Desc="Wakes the game the moment Roblox flags you idle (VirtualUser on Player.Idled) so the session never gets kicked for inactivity.",Value=false,
   Callback=function(on) if on~=antiAfkOn then MELP.wires.AntiAfkT()end end}))
  H("ReconnectStatus",s6c:Input({Placeholder="reconnect…",ReadOnly=true,Value=MELP.status.ReconnectStatus or"",Callback=function()end}))
- s6:Paragraph({Title="About",Desc="Standalone MELP program · protocol-verified against decompiled game source · Prism UI v2.0.2."})
+ s6:Paragraph({Title="About",Desc="Standalone MELP program · build2026-11-25-r2 · module resolver (Screens) · Prism UI v2.0.2."})
  pcall(function() Prism:Notify({Title="MELP loaded",Content="RightShift toggles the panel.",Duration=4})end)
 end
 
+print("[MELP] build2026-11-25-r2 loaded — Screens module resolver active")
 buildUI()
 updateCost()
 restoreState()
