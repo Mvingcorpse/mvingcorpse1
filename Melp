@@ -4502,6 +4502,24 @@ local function gapOf(count)
  end
  return count==50 and 2 or 1
 end
+-- resolve client modules across layouts: Client.X (old) -> Screens.Use(X) (new) -> Screens.X
+local function requireClient(name)
+ local client=ReplicatedStorage:WaitForChild("Client",10)
+ if not client then error("Client folder missing")end
+ local direct=client:FindFirstChild(name)
+ if direct then local ok,r=pcall(require,direct)if ok then return r end end
+ local sm=client:FindFirstChild("Screens")
+ if sm then
+  local okS,smod=pcall(require,sm)
+  if okS and type(smod)=="table"and type(smod.Use)=="function"then
+   local okU,r=pcall(smod.Use,name)
+   if okU and r~=nil then return r end
+  end
+  local sub=sm:FindFirstChild(name)
+  if sub then local ok2,r2=pcall(require,sub)if ok2 then return r2 end end
+ end
+ error("Client."..name.." not found")
+end
 local function pullCost(count)
  if costs[count]then return costs[count]end
  local c
@@ -4511,7 +4529,7 @@ local function pullCost(count)
   if ok and type(r)=="number"then c=r end
   if not c then
    local b=GameBanner
-   if not b then local okB,br=pcall(function() return require(ReplicatedStorage:WaitForChild("Client",5):WaitForChild("BannerUI",5)) end); if okB then b=br end end
+   if not b then local okB,br=pcall(function() return requireClient("BannerUI") end); if okB then b=br end end
    if b then
     local tier
     local okT,t=pcall(b.TierId);if okT then tier=t end
@@ -4559,9 +4577,7 @@ end
 local function loadCrest()
  if CrestsUI then return true end
  local ok,res=pcall(function()
-  local client=ReplicatedStorage:WaitForChild("Client",10)
-  if not client then error("Client folder missing")end
-  return require(client:WaitForChild("CrestsUI",10))
+  return requireClient("CrestsUI")
  end)
  if ok and type(res)=="table"and type(res.Open)=="function"and type(res.Auto)=="function"and type(res.AutoRunning)=="function"then
   CrestsUI=res
@@ -4714,8 +4730,9 @@ local function reqMod(kind,name)
 	local key=kind.."/"..name
 	if modCache[key]then return modCache[key]end
 	local ok,m=pcall(function()
-		local folder=ReplicatedStorage:WaitForChild(kind=="client"and"Client"or"Shared",10)
-		if not folder then error(kind.." folder missing")end
+		if kind=="client"then return requireClient(name)end
+		local folder=ReplicatedStorage:WaitForChild("Shared",10)
+		if not folder then error("Shared folder missing")end
 		return require(folder:WaitForChild(name,10))
 	end)
 	if ok and type(m)=="table"then modCache[key]=m;return m end
@@ -5381,9 +5398,7 @@ local function loadUI()
  local ok,res=pcall(function()
   local client=ReplicatedStorage:WaitForChild("Client",10)
   if not client then error("Client folder missing")end
-  local mod=client:WaitForChild("UI",10)
-  if not mod then error("UI module missing")end
-  return require(mod)
+  return requireClient("UI")
  end)
  if ok and type(res)=="table"and type(res.AutoSummon)=="function"and type(res.DoRoll)=="function"and type(res.ToggleAutoSummon)=="function"and type(res.StopAutoSummon)=="function"then
   UI=res
@@ -5398,7 +5413,7 @@ local function loadFast()
   if not remotes then error("Remotes folder missing")end
   local rf=remotes:WaitForChild("Roll",10)
   if not rf then error("Roll remote missing")end
-  local b=require(ReplicatedStorage:WaitForChild("Client",10):WaitForChild("BannerUI",10))
+  local b=requireClient("BannerUI")
   return rf,b
  end)
  if not ok then lastErr=clipErr(roll);return false end
