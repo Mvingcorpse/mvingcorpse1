@@ -4436,6 +4436,10 @@ local lastErrSeen=nil
 local lastJobId=tostring(game.JobId or "")
 local antiAfkOn=false
 local antiAfkConn=nil
+local speed3xOn=false
+local speedAnimConn=nil
+local speedCharConn=nil
+local speedTracks={}
 local STATE_FILE="MELP_APL_state.txt"
 local function saveState()
  if type(writefile)~="function"then return end
@@ -4451,6 +4455,7 @@ local function saveState()
  add("crestSel",crestSel or"")add("crestRarity",crestRarity)
  add("reconnectOn",reconnectOn)
  add("antiAfkOn",antiAfkOn)
+ add("speed3xOn",speed3xOn)
  add("maxBuy",getInput("AucMaxBuy"))add("maxBid",getInput("AucMaxBid"))add("budget",getInput("AucBudget"))
  for k,v in pairs(warOn)do add("war_"..k,v)end
  for k,v in pairs(lifeOn)do add("life_"..k,v)end
@@ -5169,7 +5174,7 @@ local function blackSet(on)
  else
   if blackGui then blackGui:Destroy()blackGui=nil end
   pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(true)end)
-  if type(setfpscap)=="function"then pcall(setfpscap,60)end
+  if type(setfpscap)=="function"then pcall(setfpscap,speed3xOn and 300 or 60)end
   setStatus("BlackStatus","OFF — rendering normal")
  end
  saveState()
@@ -5208,6 +5213,53 @@ local function applyAntiAfk()
  end
 end
 
+-- ===== GAME SPEED x3 (client-side: fps + physics + animations) =====
+local function hookSpeedAnim()
+ if speedAnimConn then return end
+ pcall(function()
+  local char=player.Character
+  local hum=char and char:WaitForChild("Humanoid",5)
+  local anim=hum and hum:WaitForChild("Animator",5)
+  if anim then
+   speedAnimConn=anim.AnimationPlayed:Connect(function(track)
+    if speed3xOn and track then
+     pcall(function()
+      table.insert(speedTracks,track)
+      track.PlaybackSpeed=(track.PlaybackSpeed==0) and 3 or track.PlaybackSpeed*3
+     end)
+    end
+   end)
+  end
+ end)
+end
+local function applyGameSpeed()
+ if speed3xOn then
+  pcall(function() if not blackOn and type(setfpscap)=="function"then setfpscap(300)end end)
+  pcall(function() workspace:SetRealPhysicsFPS(180)end)
+  hookSpeedAnim()
+  pcall(function()
+   if not speedCharConn then
+    speedCharConn=player.CharacterAdded:Connect(function()
+     pcall(function() if speedAnimConn then speedAnimConn:Disconnect()end end)
+     speedAnimConn=nil
+     if task.defer then task.defer(hookSpeedAnim)end
+    end)
+   end
+  end)
+ else
+  pcall(function() if not blackOn and type(setfpscap)=="function"then setfpscap(60)end end)
+  pcall(function() workspace:SetRealPhysicsFPS(60)end)
+  for i=1,#speedTracks do
+   pcall(function() speedTracks[i].PlaybackSpeed=speedTracks[i].PlaybackSpeed/3 end)
+  end
+  speedTracks={}
+  pcall(function() if speedAnimConn then speedAnimConn:Disconnect()end end)
+  speedAnimConn=nil
+  pcall(function() if speedCharConn then speedCharConn:Disconnect()end end)
+  speedCharConn=nil
+ end
+end
+
 -- ===== RESTORE STATE (autos come back after rejoin) =====
 local function restoreState()
  if type(readfile)~="function"then return end
@@ -5224,6 +5276,7 @@ local function restoreState()
  setBool("aucBid",function(v)aucBid=v end)
  setBool("reconnectOn",function(v)reconnectOn=v end)
  setBool("antiAfkOn",function(v)antiAfkOn=v end)
+ setBool("speed3xOn",function(v)speed3xOn=v end)
  if type(t.selected)=="number"and t.selected>=1 and t.selected<=3 then selected=t.selected end
  if type(t.storyMode)=="number"then storyMode=math.clamp(math.floor(t.storyMode),0,2)end
  if type(t.aucStepIdx)=="number"then aucStepIdx=math.clamp(math.floor(t.aucStepIdx),1,3)end
@@ -5236,6 +5289,7 @@ local function restoreState()
  for k in pairs(lifeOn)do local v=t["life_"..k]if type(v)=="boolean"then lifeOn[k]=v end end
  if t.blackOn then blackSet(true)end
  applyAntiAfk()
+ applyGameSpeed()
 end
 
 -- ===== AUTO REJOIN =====
@@ -5303,6 +5357,8 @@ refresh=function()
  if h.reconnectT then pcall(h.reconnectT.set,reconnectOn) end
  if h.antiAfkT then pcall(h.antiAfkT.set,antiAfkOn) end
  setStatus("AntiAfkT",antiAfkOn and"ON"or"OFF")
+ if h.speedT then pcall(h.speedT.set,speed3xOn) end
+ setStatus("GameSpeedT",speed3xOn and"×3 — fps300 · physics180 · anim×3"or"×1 — normal")
  setStatus("ReconnectStatus",reconnectOn and"ON — watching for disconnect · auto rejoin"or"OFF")
  aucSay()
  refreshCrest()
@@ -5643,6 +5699,11 @@ wire("AntiAfkT",function()
  applyAntiAfk()
  refresh()
 end)
+wire("GameSpeedT",function()
+ speed3xOn=not speed3xOn
+ applyGameSpeed()
+ refresh()
+end)
 wire("OpenKitchen",function()
  local S=reqMod("client","RamenUI")
  if S and type(S.Open)=="function"then
@@ -5781,6 +5842,8 @@ local function buildUI()
  local s6b=t6:Section({Title="Performance & stats"})
  H("blackT",s6b:Toggle({Title="Black screen — low FPS",Desc="Covers the screen, stops 3D rendering (if the executor allows) and caps FPS at 10. Panel stays usable.",Value=false,
   Callback=function(on) if on~=blackOn then MELP.wires.BlackScreen()end end}))
+ H("speedT",s6b:Toggle({Title="Game speed ×3",Desc="Client-side speed-up: FPS to 300, physics to 180 Hz, animations ×3 (respawns included). Server timings stay the same — toggle off anytime.",Value=false,
+  Callback=function(on) if on~=speed3xOn then MELP.wires.GameSpeedT()end end}))
  H("BlackStatus",s6b:Input({Placeholder="black screen…",ReadOnly=true,Value=MELP.status.BlackStatus or"",Callback=function()end}))
  H("GemStats",s6b:Input({Placeholder="gem stats…",ReadOnly=true,Value=MELP.status.GemStats or"",Callback=function()end}))
  local s6c=t6:Section({Title="Reconnect"})
